@@ -5,3 +5,5 @@
 *.o
 *.d
 /roms/
+*.nes
+imgui.ini
