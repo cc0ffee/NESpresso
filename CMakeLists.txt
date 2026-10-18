@@ -39,6 +39,7 @@ add_executable(nes
     src/bus.cpp
     src/cpu.cpp
     src/ppu.cpp
+    src/apu.cpp
     src/mappers/mapper0.cpp
     src/mappers/mapper1.cpp
     src/mappers/mapper2.cpp

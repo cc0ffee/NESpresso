@@ -1,5 +1,6 @@
 #define SDL_MAIN_HANDLED
 
+#include "apu.hpp"
 #include "bus.hpp"
 #include "cartridge.hpp"
 #include "cpu.hpp"
@@ -26,7 +27,7 @@
 #include <vector>
 #include <memory>
 
-static bool load_rom(const std::string& path, std::unique_ptr<std::ifstream>& rom_file, std::unique_ptr<Cartridge>& cartridge, std::unique_ptr<PPU>& ppu, std::unique_ptr<Bus>& bus, std::unique_ptr<CPU>& cpu) {
+static bool load_rom(const std::string& path, std::unique_ptr<std::ifstream>& rom_file, std::unique_ptr<Cartridge>& cartridge, std::unique_ptr<PPU>& ppu, std::unique_ptr<APU>& apu, std::unique_ptr<Bus>& bus, std::unique_ptr<CPU>& cpu) {
     auto new_rom_file = std::make_unique<std::ifstream>(path, std::ios::binary);
 
     if (!*new_rom_file) {
@@ -35,7 +36,8 @@ static bool load_rom(const std::string& path, std::unique_ptr<std::ifstream>& ro
 
     auto new_cartridge = std::make_unique<Cartridge>(*new_rom_file);
     auto new_ppu = std::make_unique<PPU>(*new_cartridge);
-    auto new_bus = std::make_unique<Bus>(*new_cartridge, *new_ppu);
+    auto new_apu = std::make_unique<APU>();
+    auto new_bus = std::make_unique<Bus>(*new_cartridge, *new_ppu, *new_apu);
     auto new_cpu = std::make_unique<CPU>(*new_bus);
 
     new_cpu->reset();
@@ -43,6 +45,7 @@ static bool load_rom(const std::string& path, std::unique_ptr<std::ifstream>& ro
     rom_file = std::move(new_rom_file);
     cartridge = std::move(new_cartridge);
     ppu = std::move(new_ppu);
+    apu = std::move(new_apu);
     bus = std::move(new_bus);
     cpu = std::move(new_cpu);
 
@@ -98,6 +101,7 @@ int main() {
     std::unique_ptr<std::ifstream> rom_file;
     std::unique_ptr<Cartridge> cartridge;
     std::unique_ptr<PPU> ppu;
+    std::unique_ptr<APU> apu;
     std::unique_ptr<Bus> bus;
     std::unique_ptr<CPU> cpu;
 
@@ -148,7 +152,7 @@ int main() {
                 nfdfilteritem_t filters[] = { "NES ROM", "nes" };
                 nfdresult_t result = NFD::OpenDialog(outPath, filters, 1);
                 if (result == NFD_OKAY) {
-                    if (!load_rom(std::string(outPath.get()), rom_file, cartridge, ppu, bus, cpu)) {
+                    if (!load_rom(std::string(outPath.get()), rom_file, cartridge, ppu, apu, bus, cpu)) {
                         std::cerr << "Failed to load ROM\n";
                     }
                 }
@@ -200,6 +204,9 @@ int main() {
 
                 for (int i = 0; i < cpu_cycles * 3; ++i) {
                     ppu->step();
+                }
+                for (int i = 0; i < cpu_cycles; ++i) {
+                    apu->step();
                 }
             }
 

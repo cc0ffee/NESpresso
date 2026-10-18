@@ -1,7 +1,7 @@
 #include "bus.hpp"
 #include <iostream>
 
-Bus::Bus(Cartridge& cartridge, PPU& ppu) : cartridge_(cartridge), ppu_(ppu) {}
+Bus::Bus(Cartridge& cartridge, PPU& ppu, APU& apu) : cartridge_(cartridge), ppu_(ppu), apu_(apu) {}
 
 std::uint8_t Bus::cpu_memRead(std::uint16_t addr) {
     if (addr <= 0x1FFF) {
@@ -13,6 +13,10 @@ std::uint8_t Bus::cpu_memRead(std::uint16_t addr) {
         const std::uint16_t reg_addr = 0x2000 | (addr & 0x0007);
         open_bus_ = ppu_.ppu_read(reg_addr);
         return open_bus_;
+    }
+
+    if (addr == 0x4015) {
+        return apu_.apu_read(open_bus_);
     }
 
     if (addr == 0x4016) {
@@ -67,6 +71,9 @@ void Bus::cpu_memWrite(std::uint16_t addr, std::uint8_t val) {
         for (int i = 0; i < 256; i++) {
             ppu_.oam_data_[i] = cpu_memRead((static_cast<std::uint16_t>(val << 8) + i));
         }
+        return;
+    } else if ((addr >= 0x4000 && addr <= 0x4013) || addr == 0x4015 || addr == 0x4017) {
+        apu_.apu_writeReg(addr, val);
         return;
     } else if (addr == 0x4016) {
         if (controller_strobe_ || (val & 1)) {
