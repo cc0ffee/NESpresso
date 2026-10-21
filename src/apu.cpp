@@ -1,13 +1,155 @@
 #include "apu.hpp"
 
+namespace {
+
+constexpr std::array<std::uint8_t, 32> length_table = {
+    10, 254, 20,  2, 40,  4, 80,  6, 160,  8, 60, 10, 14, 12, 26, 14,
+    12,  16, 24, 18, 48, 20, 96, 22, 192, 24, 72, 26, 16, 28, 32, 30
+};
+
+constexpr std::array<std::array<std::uint8_t, 8>, 4> duty_table = {{
+    {0, 1, 0, 0, 0, 0, 0, 0},
+    {0, 1, 1, 0, 0, 0, 0, 0},
+    {0, 1, 1, 1, 1, 0, 0, 0},
+    {1, 0, 0, 1, 1, 1, 1, 1}
+}};
+
+}
+
+APU::APU() {
+    pulse1_.is_pulse1 = true;
+    pulse2_.is_pulse1 = false;
+}
+
+std::uint16_t APU::Pulse::sweep_target() const {
+    const std::uint16_t change = timer_period >> sweep_shift;
+    if (sweep_negate) {
+        const int target = static_cast<int>(timer_period) - static_cast<int>(change) - (is_pulse1 ? 1 : 0);
+        return static_cast<std::uint16_t>(target < 0 ? 0 : target);
+    }
+    return static_cast<std::uint16_t>(timer_period + change);
+}
+
+bool APU::Pulse::sweep_muted() const {
+    return timer_period < 8 || sweep_target() > 0x07FF;
+}
+
+void APU::Pulse::step_timer() {
+    if (timer == 0) {
+        timer = timer_period;
+        seq_pos = (seq_pos + 1) & 7;
+    } else {
+        --timer;
+    }
+}
+
+void APU::Pulse::step_envelope() {
+    if (!env_start) {
+        if (env_divider == 0) {
+            env_divider = volume;
+            if (env_decay > 0) {
+                --env_decay;
+            } else if (length_halt) {
+                env_decay = 15;
+            }
+        } else {
+            --env_divider;
+        }
+    } else {
+        env_start = false;
+        env_decay = 15;
+        env_divider = volume;
+    }
+}
+
+void APU::Pulse::step_sweep() {
+    if (sweep_divider == 0 && sweep_enabled && sweep_shift > 0 && !sweep_muted()) {
+        timer_period = sweep_target();
+    }
+    if (sweep_divider == 0 || sweep_reload) {
+        sweep_divider = sweep_period;
+        sweep_reload = false;
+    } else {
+        --sweep_divider;
+    }
+}
+
+void APU::Pulse::step_length() {
+    if (!length_halt && length_counter > 0) {
+        --length_counter;
+    }
+}
+
+std::uint8_t APU::Pulse::output() const {
+    if (!enabled || length_counter == 0 || sweep_muted() || duty_table[duty][seq_pos] == 0) {
+        return 0;
+    }
+    return constant_volume ? volume : env_decay;
+}
+
 void APU::apu_writeReg(std::uint16_t addr, std::uint8_t val) {
     switch (addr) {
+        case 0x4000:
+            pulse1_.duty = (val >> 6) & 0x03;
+            pulse1_.length_halt = (val & 0x20) != 0;
+            pulse1_.constant_volume = (val & 0x10) != 0;
+            pulse1_.volume = val & 0x0F;
+            break;
+        case 0x4001:
+            pulse1_.sweep_enabled = (val & 0x80) != 0;
+            pulse1_.sweep_period = (val >> 4) & 0x07;
+            pulse1_.sweep_negate = (val & 0x08) != 0;
+            pulse1_.sweep_shift = val & 0x07;
+            pulse1_.sweep_reload = true;
+            break;
+        case 0x4002:
+            pulse1_.timer_period = (pulse1_.timer_period & 0x0700) | val;
+            break;
+        case 0x4003:
+            pulse1_.timer_period = (pulse1_.timer_period & 0x00FF) | (static_cast<std::uint16_t>(val & 0x07) << 8);
+            if (pulse1_.enabled) {
+                pulse1_.length_counter = length_table[val >> 3];
+            }
+            pulse1_.seq_pos = 0;
+            pulse1_.env_start = true;
+            break;
+        case 0x4004:
+            pulse2_.duty = (val >> 6) & 0x03;
+            pulse2_.length_halt = (val & 0x20) != 0;
+            pulse2_.constant_volume = (val & 0x10) != 0;
+            pulse2_.volume = val & 0x0F;
+            break;
+        case 0x4005:
+            pulse2_.sweep_enabled = (val & 0x80) != 0;
+            pulse2_.sweep_period = (val >> 4) & 0x07;
+            pulse2_.sweep_negate = (val & 0x08) != 0;
+            pulse2_.sweep_shift = val & 0x07;
+            pulse2_.sweep_reload = true;
+            break;
+        case 0x4006:
+            pulse2_.timer_period = (pulse2_.timer_period & 0x0700) | val;
+            break;
+        case 0x4007:
+            pulse2_.timer_period = (pulse2_.timer_period & 0x00FF) | (static_cast<std::uint16_t>(val & 0x07) << 8);
+            if (pulse2_.enabled) {
+                pulse2_.length_counter = length_table[val >> 3];
+            }
+            pulse2_.seq_pos = 0;
+            pulse2_.env_start = true;
+            break;
         case 0x4015:
-            pulse1_enabled_ = (val & 0x01) != 0;
-            pulse2_enabled_ = (val & 0x02) != 0;
+            pulse1_.enabled = (val & 0x01) != 0;
+            pulse2_.enabled = (val & 0x02) != 0;
             triangle_enabled_ = (val & 0x04) != 0;
             noise_enabled_ = (val & 0x08) != 0;
             dmc_enabled_ = (val & 0x10) != 0;
+
+            if (!pulse1_.enabled) {
+                pulse1_.length_counter = 0;
+            }
+            if (!pulse2_.enabled) {
+                pulse2_.length_counter = 0;
+            }
             break;
         case 0x4017:
             mode5_ = (val & 0x80) != 0;
@@ -28,6 +170,12 @@ void APU::apu_writeReg(std::uint16_t addr, std::uint8_t val) {
 
 std::uint8_t APU::apu_read(std::uint8_t open_bus) {
     std::uint8_t status = open_bus & 0x20;
+    if (pulse1_.length_counter > 0) {
+        status |= 0x01;
+    }
+    if (pulse2_.length_counter > 0) {
+        status |= 0x02;
+    }
     if (frame_irq_) {
         status |= 0x40;
     }
@@ -35,12 +183,24 @@ std::uint8_t APU::apu_read(std::uint8_t open_bus) {
     return status;
 }
 
-void APU::clock_quarter_frame() {}
+void APU::clock_quarter_frame() {
+    pulse1_.step_envelope();
+    pulse2_.step_envelope();
+}
 
-void APU::clock_half_frame() {}
+void APU::clock_half_frame() {
+    pulse1_.step_length();
+    pulse1_.step_sweep();
+    pulse2_.step_length();
+    pulse2_.step_sweep();
+}
 
 void APU::step() {
     even_cycle_ = !even_cycle_;
+    if (even_cycle_) {
+        pulse1_.step_timer();
+        pulse2_.step_timer();
+    }
 
     ++frame_cycle_;
     if (!mode5_) {

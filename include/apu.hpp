@@ -1,17 +1,52 @@
 #pragma once
+#include <array>
 #include <cstdint>
 
 class APU {
 public:
-    APU() = default;
+    APU();
 
     void apu_writeReg(std::uint16_t addr, std::uint8_t val);
     std::uint8_t apu_read(std::uint8_t open_bus);
     void step();
 
 private:
-    bool pulse1_enabled_{false};
-    bool pulse2_enabled_{false};
+    struct Pulse {
+        bool enabled{false};
+        bool is_pulse1{false};
+
+        std::uint8_t duty{0};
+        bool length_halt{false};
+        bool constant_volume{false};
+        std::uint8_t volume{0};
+
+        bool env_start{false};
+        std::uint8_t env_divider{0};
+        std::uint8_t env_decay{0};
+
+        bool sweep_enabled{false};
+        std::uint8_t sweep_period{0};
+        bool sweep_negate{false};
+        std::uint8_t sweep_shift{0};
+        bool sweep_reload{false};
+        std::uint8_t sweep_divider{0};
+
+        std::uint16_t timer_period{0};
+        std::uint16_t timer{0};
+        std::uint8_t seq_pos{0};
+        std::uint8_t length_counter{0};
+
+        std::uint16_t sweep_target() const;
+        bool sweep_muted() const;
+        void step_timer();
+        void step_envelope();
+        void step_sweep();
+        void step_length();
+        std::uint8_t output() const;
+    };
+
+    Pulse pulse1_{};
+    Pulse pulse2_{};
     bool triangle_enabled_{false};
     bool noise_enabled_{false};
     bool dmc_enabled_{false};
