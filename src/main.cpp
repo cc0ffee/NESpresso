@@ -106,7 +106,17 @@ int main() {
     std::unique_ptr<CPU> cpu;
 
 
-    SDL_Init(SDL_INIT_VIDEO);
+    SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
+
+    SDL_AudioSpec want{};
+    want.freq = 44100;
+    want.format = AUDIO_F32SYS;
+    want.channels = 1;
+    want.samples = 1024;
+    SDL_AudioDeviceID audio_device = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);
+    if (audio_device != 0) {
+        SDL_PauseAudioDevice(audio_device, 0);
+    }
     NFD::Guard nfdGuard;
     SDL_Window* window_ = SDL_CreateWindow("NES Emulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, bitmap_width * 3, bitmap_height * 3, SDL_WINDOW_SHOWN);
     SDL_Renderer* renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
@@ -217,6 +227,11 @@ int main() {
             ppu->frame_ready_ = false;
             ++frame_count;
 
+            if (audio_device != 0 && !apu->samples_.empty()) {
+                SDL_QueueAudio(audio_device, apu->samples_.data(), static_cast<Uint32>(apu->samples_.size() * sizeof(float)));
+            }
+            apu->samples_.clear();
+
             pixels = make_screen_bitmap(*ppu);
         }
         SDL_UpdateTexture(texture_, nullptr, pixels.data(), bitmap_width * sizeof(std::uint32_t));
@@ -240,6 +255,9 @@ int main() {
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
 
+    if (audio_device != 0) {
+        SDL_CloseAudioDevice(audio_device);
+    }
     SDL_DestroyTexture(texture_);
     SDL_DestroyRenderer(renderer_);
     SDL_DestroyWindow(window_);

@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <vector>
 
 class APU {
 public:
@@ -9,6 +10,8 @@ public:
     void apu_writeReg(std::uint16_t addr, std::uint8_t val);
     std::uint8_t apu_read(std::uint8_t open_bus);
     void step();
+
+    std::vector<float> samples_{};
 
 private:
     struct Pulse {
@@ -57,6 +60,13 @@ private:
     std::uint32_t frame_cycle_{0};
     bool even_cycle_{false};
 
+    double sample_clock_{0.0};
+    float sample_sum_{0.0f};
+    int sample_count_{0};
+    float hp_prev_x_{0.0f};
+    float hp_prev_y_{0.0f};
+
     void clock_quarter_frame();
     void clock_half_frame();
+    float mix_output() const;
 };

@@ -14,11 +14,16 @@ constexpr std::array<std::array<std::uint8_t, 8>, 4> duty_table = {{
     {1, 0, 0, 1, 1, 1, 1, 1}
 }};
 
+constexpr double cpu_clock_hz = 1789773.0;
+constexpr double sample_rate_hz = 44100.0;
+constexpr double cycles_per_sample = cpu_clock_hz / sample_rate_hz;
+
 }
 
 APU::APU() {
     pulse1_.is_pulse1 = true;
     pulse2_.is_pulse1 = false;
+    samples_.reserve(1024);
 }
 
 std::uint16_t APU::Pulse::sweep_target() const {
@@ -195,6 +200,16 @@ void APU::clock_half_frame() {
     pulse2_.step_sweep();
 }
 
+float APU::mix_output() const {
+    const std::uint8_t p1 = pulse1_.output();
+    const std::uint8_t p2 = pulse2_.output();
+
+    if (p1 + p2 == 0) {
+        return 0.0f;
+    }
+    return 95.88f / ((8128.0f / static_cast<float>(p1 + p2)) + 100.0f);
+}
+
 void APU::step() {
     even_cycle_ = !even_cycle_;
     if (even_cycle_) {
@@ -234,5 +249,21 @@ void APU::step() {
         } else if (frame_cycle_ >= 37282) {
             frame_cycle_ = 0;
         }
+    }
+
+    sample_sum_ += mix_output();
+    ++sample_count_;
+    sample_clock_ += 1.0;
+
+    if (sample_clock_ >= cycles_per_sample) {
+        sample_clock_ -= cycles_per_sample;
+        const float raw = sample_sum_ / static_cast<float>(sample_count_);
+        sample_sum_ = 0.0f;
+        sample_count_ = 0;
+
+        const float filtered = 0.996f * (hp_prev_y_ + raw - hp_prev_x_);
+        hp_prev_x_ = raw;
+        hp_prev_y_ = filtered;
+        samples_.push_back(filtered);
     }
 }
