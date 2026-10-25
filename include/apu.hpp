@@ -48,10 +48,50 @@ private:
         std::uint8_t output() const;
     };
 
+    struct Triangle {
+        bool enabled{false};
+        bool control_flag{false};
+        std::uint8_t linear_reload_val{0};
+        std::uint8_t linear_counter{0};
+        bool linear_reload{false};
+
+        std::uint16_t timer_period{0};
+        std::uint16_t timer{0};
+        std::uint8_t seq_pos{0};
+        std::uint8_t length_counter{0};
+
+        void step_timer();
+        void step_linear();
+        void step_length();
+        std::uint8_t output() const;
+    };
+
+    struct Noise {
+        bool enabled{false};
+        bool length_halt{false};
+        bool constant_volume{false};
+        std::uint8_t volume{0};
+
+        bool env_start{false};
+        std::uint8_t env_divider{0};
+        std::uint8_t env_decay{0};
+
+        bool mode{false};
+        std::uint16_t timer_period{4};
+        std::uint16_t timer{0};
+        std::uint16_t shift_reg{1};
+        std::uint8_t length_counter{0};
+
+        void step_timer();
+        void step_envelope();
+        void step_length();
+        std::uint8_t output() const;
+    };
+
     Pulse pulse1_{};
     Pulse pulse2_{};
-    bool triangle_enabled_{false};
-    bool noise_enabled_{false};
+    Triangle triangle_{};
+    Noise noise_{};
     bool dmc_enabled_{false};
 
     bool mode5_{false};
