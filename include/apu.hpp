@@ -1,15 +1,17 @@
 #pragma once
+#include "cartridge.hpp"
 #include <array>
 #include <cstdint>
 #include <vector>
 
 class APU {
 public:
-    APU();
+    explicit APU(Cartridge& cartridge);
 
     void apu_writeReg(std::uint16_t addr, std::uint8_t val);
     std::uint8_t apu_read(std::uint8_t open_bus);
     void step();
+    bool irq_pending() const;
 
     std::vector<float> samples_{};
 
@@ -88,11 +90,38 @@ private:
         std::uint8_t output() const;
     };
 
+    struct DMC {
+        bool enabled{false};
+        bool irq_enable{false};
+        bool loop{false};
+        bool irq_flag{false};
+
+        std::uint16_t rate{428};
+        std::uint16_t timer{0};
+
+        std::uint8_t output_level{0};
+        std::uint16_t sample_addr{0xC000};
+        std::uint16_t sample_length{1};
+        std::uint16_t current_addr{0xC000};
+        std::uint16_t bytes_remaining{0};
+
+        std::uint8_t sample_buffer{0};
+        bool buffer_empty{true};
+        std::uint8_t shift_reg{0};
+        std::uint8_t bits_remaining{8};
+        bool silence{true};
+
+        void fill_buffer(Cartridge& cartridge);
+        void step_timer(Cartridge& cartridge);
+    };
+
+    Cartridge& cartridge_;
+
     Pulse pulse1_{};
     Pulse pulse2_{};
     Triangle triangle_{};
     Noise noise_{};
-    bool dmc_enabled_{false};
+    DMC dmc_{};
 
     bool mode5_{false};
     bool irq_inhibit_{false};

@@ -12,6 +12,7 @@ public:
     void cpu_memWrite(std::uint16_t addr, std::uint8_t val); 
 
     bool calc_nmi_vblank();
+    bool calc_irq();
     std::uint8_t controller1_buttons_{0};
     std::uint8_t controller2_buttons_{0};
     std::uint8_t open_bus_{};

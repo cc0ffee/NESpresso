@@ -23,13 +23,17 @@ constexpr std::array<std::uint16_t, 16> noise_table = {
     4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068
 };
 
+constexpr std::array<std::uint16_t, 16> dmc_table = {
+    428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54
+};
+
 constexpr double cpu_clock_hz = 1789773.0;
 constexpr double sample_rate_hz = 44100.0;
 constexpr double cycles_per_sample = cpu_clock_hz / sample_rate_hz;
 
 }
 
-APU::APU() {
+APU::APU(Cartridge& cartridge) : cartridge_(cartridge) {
     pulse1_.is_pulse1 = true;
     pulse2_.is_pulse1 = false;
     samples_.reserve(1024);
@@ -179,6 +183,56 @@ std::uint8_t APU::Noise::output() const {
     return constant_volume ? volume : env_decay;
 }
 
+void APU::DMC::fill_buffer(Cartridge& cartridge) {
+    if (!buffer_empty || bytes_remaining == 0) {
+        return;
+    }
+    sample_buffer = cartridge.cpu_memRead(current_addr).value_or(0);
+    buffer_empty = false;
+    current_addr = (current_addr == 0xFFFF) ? 0x8000 : static_cast<std::uint16_t>(current_addr + 1);
+    --bytes_remaining;
+    if (bytes_remaining == 0) {
+        if (loop) {
+            current_addr = sample_addr;
+            bytes_remaining = sample_length;
+        } else if (irq_enable) {
+            irq_flag = true;
+        }
+    }
+}
+
+void APU::DMC::step_timer(Cartridge& cartridge) {
+    if (timer == 0) {
+        timer = static_cast<std::uint16_t>(rate - 1);
+        if (!silence) {
+            if (shift_reg & 1u) {
+                if (output_level <= 125) {
+                    output_level += 2;
+                }
+            } else {
+                if (output_level >= 2) {
+                    output_level -= 2;
+                }
+            }
+        }
+        shift_reg >>= 1;
+        --bits_remaining;
+        if (bits_remaining == 0) {
+            bits_remaining = 8;
+            if (buffer_empty) {
+                silence = true;
+            } else {
+                silence = false;
+                shift_reg = sample_buffer;
+                buffer_empty = true;
+                fill_buffer(cartridge);
+            }
+        }
+    } else {
+        --timer;
+    }
+}
+
 void APU::apu_writeReg(std::uint16_t addr, std::uint8_t val) {
     switch (addr) {
         case 0x4000:
@@ -258,12 +312,29 @@ void APU::apu_writeReg(std::uint16_t addr, std::uint8_t val) {
             }
             noise_.env_start = true;
             break;
+        case 0x4010:
+            dmc_.irq_enable = (val & 0x80) != 0;
+            if (!dmc_.irq_enable) {
+                dmc_.irq_flag = false;
+            }
+            dmc_.loop = (val & 0x40) != 0;
+            dmc_.rate = dmc_table[val & 0x0F];
+            break;
+        case 0x4011:
+            dmc_.output_level = val & 0x7F;
+            break;
+        case 0x4012:
+            dmc_.sample_addr = static_cast<std::uint16_t>(0xC000u + (static_cast<std::uint16_t>(val) << 6));
+            break;
+        case 0x4013:
+            dmc_.sample_length = static_cast<std::uint16_t>((static_cast<std::uint16_t>(val) << 4) + 1);
+            break;
         case 0x4015:
             pulse1_.enabled = (val & 0x01) != 0;
             pulse2_.enabled = (val & 0x02) != 0;
             triangle_.enabled = (val & 0x04) != 0;
             noise_.enabled = (val & 0x08) != 0;
-            dmc_enabled_ = (val & 0x10) != 0;
+            dmc_.enabled = (val & 0x10) != 0;
 
             if (!pulse1_.enabled) {
                 pulse1_.length_counter = 0;
@@ -276,6 +347,15 @@ void APU::apu_writeReg(std::uint16_t addr, std::uint8_t val) {
             }
             if (!noise_.enabled) {
                 noise_.length_counter = 0;
+            }
+
+            dmc_.irq_flag = false;
+            if (!dmc_.enabled) {
+                dmc_.bytes_remaining = 0;
+            } else if (dmc_.bytes_remaining == 0) {
+                dmc_.current_addr = dmc_.sample_addr;
+                dmc_.bytes_remaining = dmc_.sample_length;
+                dmc_.fill_buffer(cartridge_);
             }
             break;
         case 0x4017:
@@ -309,11 +389,21 @@ std::uint8_t APU::apu_read(std::uint8_t open_bus) {
     if (noise_.length_counter > 0) {
         status |= 0x08;
     }
+    if (dmc_.bytes_remaining > 0) {
+        status |= 0x10;
+    }
     if (frame_irq_) {
         status |= 0x40;
     }
+    if (dmc_.irq_flag) {
+        status |= 0x80;
+    }
     frame_irq_ = false;
     return status;
+}
+
+bool APU::irq_pending() const {
+    return frame_irq_ || dmc_.irq_flag;
 }
 
 void APU::clock_quarter_frame() {
@@ -337,6 +427,7 @@ float APU::mix_output() const {
     const std::uint8_t p2 = pulse2_.output();
     const std::uint8_t tri = triangle_.output();
     const std::uint8_t noise = noise_.output();
+    const std::uint8_t dmc = dmc_.output_level;
 
     float pulse_out = 0.0f;
     if (p1 + p2 > 0) {
@@ -344,9 +435,10 @@ float APU::mix_output() const {
     }
 
     float tnd_out = 0.0f;
-    if (tri + noise > 0) {
+    if (tri + noise + dmc > 0) {
         const float tnd_sum = (static_cast<float>(tri) / 8227.0f) +
-                              (static_cast<float>(noise) / 12241.0f);
+                              (static_cast<float>(noise) / 12241.0f) +
+                              (static_cast<float>(dmc) / 22638.0f);
         tnd_out = 159.79f / ((1.0f / tnd_sum) + 100.0f);
     }
 
@@ -356,6 +448,7 @@ float APU::mix_output() const {
 void APU::step() {
     triangle_.step_timer();
     noise_.step_timer();
+    dmc_.step_timer(cartridge_);
 
     even_cycle_ = !even_cycle_;
     if (even_cycle_) {

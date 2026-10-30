@@ -343,12 +343,12 @@ void CPU::execute(Operation opcode, AddressingMode mode, const AddressResult& op
             branch(!get_flag(Negative), operand, cycles);
             break;
         case Operation::BRK: {
-            if (!DoNMI) {
+            if (!DoNMI && !DoIRQ) {
                 ++pc_;
             }
             push16(pc_);
             std::uint8_t pushed_status = status_ | Unused;
-            if (DoNMI) {
+            if (DoNMI || DoIRQ) {
                 pushed_status &= static_cast<std::uint8_t>(~Break);
             } else {
                 pushed_status |= Break;
@@ -360,6 +360,7 @@ void CPU::execute(Operation opcode, AddressingMode mode, const AddressResult& op
             const std::uint8_t high = bus_.cpu_memRead(static_cast<std::uint16_t>(DoNMI ? 0xFFFB : 0xFFFF));
             pc_ = static_cast<std::uint16_t>(low) | (static_cast<std::uint16_t>(high) << 8);
             DoNMI = false;
+            DoIRQ = false;
             break;
         };
         case Operation::BVC:
@@ -632,7 +633,11 @@ std::uint8_t CPU::step() {
     }
     NMILevelDetector = new_nmi_level;
 
-    if (!DoNMI) {
+    if (!DoNMI && bus_.calc_irq() && !get_flag(InterruptDisable)) {
+        DoIRQ = true;
+    }
+
+    if (!DoNMI && !DoIRQ) {
         curr_op_ = bus_.cpu_memRead(pc_++);
     } else {
         curr_op_ = 0x00;

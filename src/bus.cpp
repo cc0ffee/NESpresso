@@ -92,3 +92,7 @@ void Bus::cpu_memWrite(std::uint16_t addr, std::uint8_t val) {
 bool Bus::calc_nmi_vblank() {
     return ((ppu_.ctrl_ & 0x80) != 0) && ((ppu_.status_ & 0x80) != 0);
 }
+
+bool Bus::calc_irq() {
+    return apu_.irq_pending();
+}

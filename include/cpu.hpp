@@ -12,6 +12,7 @@ public:
 
     bool NMILevelDetector{false};
     bool DoNMI{false};
+    bool DoIRQ{false};
     std::uint64_t nmi_count_{0};
 
 private:

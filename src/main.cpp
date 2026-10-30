@@ -36,7 +36,7 @@ static bool load_rom(const std::string& path, std::unique_ptr<std::ifstream>& ro
 
     auto new_cartridge = std::make_unique<Cartridge>(*new_rom_file);
     auto new_ppu = std::make_unique<PPU>(*new_cartridge);
-    auto new_apu = std::make_unique<APU>();
+    auto new_apu = std::make_unique<APU>(*new_cartridge);
     auto new_bus = std::make_unique<Bus>(*new_cartridge, *new_ppu, *new_apu);
     auto new_cpu = std::make_unique<CPU>(*new_bus);
 
