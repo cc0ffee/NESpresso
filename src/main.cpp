@@ -164,6 +164,8 @@ int main() {
                 if (result == NFD_OKAY) {
                     if (!load_rom(std::string(outPath.get()), rom_file, cartridge, ppu, apu, bus, cpu)) {
                         std::cerr << "Failed to load ROM\n";
+                    } else if (audio_device != 0) {
+                        SDL_ClearQueuedAudio(audio_device);
                     }
                 }
             }
@@ -228,6 +230,9 @@ int main() {
             ++frame_count;
 
             if (audio_device != 0 && !apu->samples_.empty()) {
+                if (SDL_GetQueuedAudioSize(audio_device) > 8192 * sizeof(float)) {
+                    SDL_ClearQueuedAudio(audio_device);
+                }
                 SDL_QueueAudio(audio_device, apu->samples_.data(), static_cast<Uint32>(apu->samples_.size() * sizeof(float)));
             }
             apu->samples_.clear();
@@ -243,10 +248,14 @@ int main() {
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer_);
 
         SDL_RenderPresent(renderer_);
-        next_frame += frame_duration;
-        std::this_thread::sleep_until(next_frame);
-        
-        if (std::chrono::steady_clock::now() > next_frame + frame_duration) {
+        const bool need_audio = apu && !cpu->cpu_halt_ && audio_device != 0 &&
+                                SDL_GetQueuedAudioSize(audio_device) < 1470 * sizeof(float);
+        if (!need_audio) {
+            next_frame += frame_duration;
+            std::this_thread::sleep_until(next_frame);
+        }
+
+        if (need_audio || std::chrono::steady_clock::now() > next_frame + frame_duration) {
             next_frame = std::chrono::steady_clock::now();
         }
     }
